@@ -19,6 +19,8 @@ import { RefreshCcwDot } from 'lucide-react';
 import { Grid3x3 } from 'lucide-react';
 import { Scaling } from 'lucide-react';
 import { escape } from "querystring";
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { Mesh, Object3D, Vector3 } from "three";
 
 type XYZW = {
     x: number,
@@ -142,8 +144,20 @@ interface OptionProp {
     collapsableList: CollapsableList[],
     sceneRef: RefObject<THREE.Scene | null>,
     modelMaterialArray: RefObject<ModelMaterial[]>,
+    chosenModel: ChosenModel | undefined,
+    chosenModelRef: RefObject<Model | undefined>,
+    inWireframeMode: boolean,
     setModelList?: (value: Model[]) => void,
     setCollapsableList?: (value: CollapsableList[]) => void
+    setChosenModel?: (value: ChosenModel | undefined) => void
+}
+interface ExportModelProp {
+    sceneRef: RefObject<THREE.Scene | null>,
+    modelList: Model[],
+    chosenModel: ChosenModel | undefined,
+    chosenModelRef: RefObject<Model | undefined>,
+    inWireframeMode: boolean,
+    setChosenModel?: (value: ChosenModel | undefined) => void
 }
 
 interface SceneRefProp {
@@ -402,10 +416,12 @@ function RenderModels({ models, chosenModel, inWireframeMode, chosenModelRef, sc
             if (inWireframeMode == false) {
                 sceneRef.current.traverse(child => {
                     if (child instanceof THREE.Mesh && child.userData.isMesh == true) {
-                        const originalMat = modelMaterialArray.current.find(x => child.name.toLowerCase() == x.modelName)!.modelMaterial
-                        console.log(originalMat)
-                        child.material = originalMat
-                        child.material.needsUpdate = true
+                        const originalMat = modelMaterialArray.current.find(x => child.name.toLowerCase() == x.modelName)
+                        if (originalMat != undefined) {
+                            console.log(originalMat)
+                            child.material = originalMat.modelMaterial
+                            child.material.needsUpdate = true
+                        }
                     }
                 })
                 if (chosenModelRef.current != undefined && chosenModel != undefined && chosenModel.model.isGroup == false) {
@@ -747,7 +763,179 @@ function ModelList({ modelList, collapsableList, chosenModel, chosenModelRef, sc
     )
 }
 
-function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, setModelList, setCollapsableList }: OptionProp) {
+function disposeObject(object: Object3D) {
+    object.traverse((child) => {
+        if ((child as Mesh).geometry) {
+            (child as Mesh).geometry.dispose();
+        }
+        if ((child as any).geometry) {
+            (child as any).geometry.dispose();
+        }
+        if ((child as any).material) {
+            if (Array.isArray((child as any).material)) {
+                (child as any).material.forEach((material: any) => material.dispose());
+            } else {
+                (child as any).material.dispose();
+            }
+        }
+    });
+}
+
+function ExportGLTF({ sceneRef, modelList, chosenModel, chosenModelRef, inWireframeMode, setChosenModel }: ExportModelProp) {
+    if (!sceneRef.current) return
+
+    const getParentChildren = (object: THREE.Object3D) => {
+        const worldPosition = new Vector3();
+        const worldQuaternion = new THREE.Quaternion();
+        const worldScale = new THREE.Vector3();
+        const newObject = object.children[0]
+        newObject.updateMatrixWorld(true)
+        newObject.name = object.name
+        newObject.matrixWorld.decompose(worldPosition, worldQuaternion, worldScale)
+        return newObject
+    }
+
+    const getChildren = (object: THREE.Object3D) => {
+        const worldPosition = new Vector3();
+        const worldQuaternion = new THREE.Quaternion();
+        const worldScale = new THREE.Vector3();
+        const newObject = object
+        newObject.updateMatrixWorld(true)
+        newObject.matrixWorld.decompose(worldPosition, worldQuaternion, worldScale)
+        return newObject
+    }
+
+    function removeTransformControlsGizmos(scene: THREE.Scene) {
+        const objectsToRemove: Object3D[] = [];
+
+        scene.traverse((child) => {
+            if (child.type === 'TransformControlsGizmo' || child.type == 'TransformControlsPlane' || child.type == 'PerspectiveCamera' || child.type == 'AmbientLight' || child.type == 'DirectionalLight') {
+                objectsToRemove.push(child);
+            }
+        })
+        scene.children.forEach(child => {
+            console.log('all child: ', child)
+            if ((child instanceof THREE.Group || child.type == 'Object3D' || child.type == 'Group') && child.children.length <= 0) {
+                console.log('empty child: ', child)
+                objectsToRemove.push(child)
+            }
+            if (child.userData.isDeleted == true) {
+                objectsToRemove.push(child)
+            }
+            else {
+                // if (child.userData.isGroup == true) {
+                //     child.children.forEach(child1 => {
+                //         if ((child1 instanceof THREE.Group || child1.type == 'Object3D' || child1.type == 'Group') && child1.children.length <= 0) {
+                //             console.log('empty child1: ', child1)
+                //             objectsToRemove.push(child1)
+                //         }
+                //     })
+                // }
+                // if (child.userData.isParent == true) {
+                //     if (child.children.length == 1) {
+                //         child.children.forEach(child1 => {
+                //             if ((child1 instanceof THREE.Group || child1.type == 'Object3D' || child1.type == 'Group') && child1.children.length <= 0) {
+                //                 console.log('empty child1: ', child1)
+                //                 objectsToRemove.push(child1)
+                //             }
+                //         })
+                //     }
+                // }
+                if (!child.visible) {
+                    child.userData = { ...child.userData, isHidden: !child.visible }
+                }
+            }
+
+        })
+
+        objectsToRemove.forEach((object) => {
+            disposeObject(object)
+            if (object.parent) {
+                object.parent.remove(object);
+            }
+            else {
+                scene.remove(object)
+            }
+        });
+        scene.userData = { isModified: true }
+    }
+
+    function junkRemoval(scene: THREE.Scene) {
+        const objectsToRemove: Object3D[] = [];
+        const result = scene.children.filter(child =>
+            !modelList.some(model => model.name.toLowerCase() == child.name.toLowerCase())
+        );
+
+        result.forEach(element => {
+            objectsToRemove.push(element)
+        });
+
+        objectsToRemove.forEach((object) => {
+            disposeObject(object)
+            if (object.parent) {
+                object.parent.remove(object);
+            }
+            else {
+                scene.remove(object)
+            }
+        });
+        scene.userData = { isModified: true }
+    }
+
+    const exportFile = () => {
+        if (inWireframeMode == true) {
+            alert('Turn off wireframe mode before exporting anything!')
+            return
+        }
+        const clonedScene = sceneRef.current!.clone();
+
+        console.log(clonedScene.clone())
+        removeTransformControlsGizmos(clonedScene)
+        console.log(clonedScene)
+        junkRemoval(clonedScene)
+        console.log(clonedScene)
+        const exporter = new GLTFExporter();
+        exporter.parse(
+            clonedScene,
+            async function (result) {
+                saveArrayBuffer(result, `model.glb`);
+            },
+            // called when there is an error in the generation
+            function (error) {
+                console.log('An error happened: ', error);
+            },
+            {
+                binary: true,
+                onlyVisible: false
+            }
+        );
+    }
+
+    function saveArrayBuffer(buffer: any, filename: string) {
+        save(new Blob([buffer], { type: "application/octet-stream" }), filename);
+    }
+
+    const link = document.createElement("a");
+    link.style.display = "none";
+    document.body.appendChild(link);
+
+    function save(blob: any, filename: string) {
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        link.click();
+    }
+    return (
+        <button className="w-fit py-2 px-3 rounded-2xl flex justify-center items-center" onClick={() => {
+            chosenModelRef.current = undefined!
+            setChosenModel?.(undefined)
+            exportFile()
+        }}>
+            <Label className="text-white">Export</Label>
+        </button>
+    )
+}
+
+function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, chosenModel, chosenModelRef, inWireframeMode, setModelList, setCollapsableList, setChosenModel }: OptionProp) {
 
     function loopThroughModel(value: THREE.Object3D, parent: Model | null): Model {
         const model: Model = {
@@ -848,6 +1036,16 @@ function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, set
                     id="import"
                     className="w-0 h-0 p-0 m-0 hidden"
                     onChange={(e) => loadModel(e)}
+                />
+            </span>
+            <span className="w-full flex justify-center items-center">
+                <ExportGLTF
+                    sceneRef={sceneRef}
+                    modelList={modelList}
+                    chosenModel={chosenModel}
+                    chosenModelRef={chosenModelRef}
+                    inWireframeMode={inWireframeMode}
+                    setChosenModel={setChosenModel}
                 />
             </span>
         </div >
@@ -1443,8 +1641,12 @@ export default function Editor() {
                         collapsableList={collapsableList}
                         sceneRef={sceneRef}
                         modelMaterialArray={modelMaterialArray}
+                        chosenModel={chosenModel}
+                        chosenModelRef={chosenModelRef}
+                        inWireframeMode={inWireframeMode}
                         setModelList={setModelList}
                         setCollapsableList={setCollapsableList}
+                        setChosenModel={setChosenModel}
                     />
                 </Suspense>
                 <ModelList
