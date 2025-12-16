@@ -149,15 +149,25 @@ interface OptionProp {
     inWireframeMode: boolean,
     setModelList?: (value: Model[]) => void,
     setCollapsableList?: (value: CollapsableList[]) => void
-    setChosenModel?: (value: ChosenModel | undefined) => void
+    setChosenModel?: (value: ChosenModel | undefined) => void,
+    setInWireframeMode: (value: boolean) => void,
 }
 interface ExportModelProp {
     sceneRef: RefObject<THREE.Scene | null>,
     modelList: Model[],
-    chosenModel: ChosenModel | undefined,
     chosenModelRef: RefObject<Model | undefined>,
+    modelMaterialArrayRef: RefObject<ModelMaterial[]>,
     inWireframeMode: boolean,
     setChosenModel?: (value: ChosenModel | undefined) => void
+    setInWireframeMode: (value: boolean) => void,
+}
+
+interface RestoreToOriginalProp {
+    sceneRef: RefObject<THREE.Scene | null>,
+    chosenModelRef: RefObject<Model | undefined>,
+    modelMaterialArrayRef: RefObject<ModelMaterial[]>,
+    setInWireframeMode: (value: boolean) => void,
+    setChosenModel: (value: ChosenModel | undefined) => void
 }
 
 interface SceneRefProp {
@@ -416,7 +426,7 @@ function RenderModels({ models, chosenModel, inWireframeMode, chosenModelRef, sc
             if (inWireframeMode == false) {
                 sceneRef.current.traverse(child => {
                     if (child instanceof THREE.Mesh && child.userData.isMesh == true) {
-                        const originalMat = modelMaterialArray.current.find(x => child.name.toLowerCase() == x.modelName)
+                        const originalMat = modelMaterialArray.current.find(x => child.name.toLowerCase() == x.modelName.toLowerCase())
                         if (originalMat != undefined) {
                             console.log(originalMat)
                             child.material = originalMat.modelMaterial
@@ -425,7 +435,7 @@ function RenderModels({ models, chosenModel, inWireframeMode, chosenModelRef, sc
                     }
                 })
                 if (chosenModelRef.current != undefined && chosenModel != undefined && chosenModel.model.isGroup == false) {
-                    const originalMat = modelMaterialArray.current.find(x => chosenModelRef.current!.name.toLowerCase() == x.modelName)!.modelMaterial
+                    const originalMat = modelMaterialArray.current.find(x => chosenModelRef.current!.name.toLowerCase() == x.modelName.toLowerCase())!.modelMaterial
                     const initialMat = originalMat
                     const cloneMat = originalMat.clone()
                     if (cloneMat.color != undefined) {
@@ -781,8 +791,30 @@ function disposeObject(object: Object3D) {
     });
 }
 
-function ExportGLTF({ sceneRef, modelList, chosenModel, chosenModelRef, inWireframeMode, setChosenModel }: ExportModelProp) {
+function ExportGLTF({ sceneRef, modelList, chosenModelRef, modelMaterialArrayRef, inWireframeMode, setChosenModel, setInWireframeMode }: ExportModelProp) {
     if (!sceneRef.current) return
+
+    function restoreToOriginal() {
+        if (sceneRef.current == null) {
+            return
+        }
+
+        setInWireframeMode(false)
+        setChosenModel?.(undefined)
+        chosenModelRef.current = undefined
+
+        sceneRef.current.traverse(child => {
+            if (child instanceof THREE.Mesh && child.userData.isMesh == true) {
+                const originalMat = modelMaterialArrayRef.current.find(x => child.name.toLowerCase() == x.modelName.toLowerCase())
+                if (originalMat != undefined) {
+                    console.log(originalMat)
+                    child.material = originalMat.modelMaterial
+                    child.material.needsUpdate = true
+                }
+            }
+        })
+
+    }
 
     const getParentChildren = (object: THREE.Object3D) => {
         const worldPosition = new Vector3();
@@ -823,24 +855,6 @@ function ExportGLTF({ sceneRef, modelList, chosenModel, chosenModelRef, inWirefr
                 objectsToRemove.push(child)
             }
             else {
-                // if (child.userData.isGroup == true) {
-                //     child.children.forEach(child1 => {
-                //         if ((child1 instanceof THREE.Group || child1.type == 'Object3D' || child1.type == 'Group') && child1.children.length <= 0) {
-                //             console.log('empty child1: ', child1)
-                //             objectsToRemove.push(child1)
-                //         }
-                //     })
-                // }
-                // if (child.userData.isParent == true) {
-                //     if (child.children.length == 1) {
-                //         child.children.forEach(child1 => {
-                //             if ((child1 instanceof THREE.Group || child1.type == 'Object3D' || child1.type == 'Group') && child1.children.length <= 0) {
-                //                 console.log('empty child1: ', child1)
-                //                 objectsToRemove.push(child1)
-                //             }
-                //         })
-                //     }
-                // }
                 if (!child.visible) {
                     child.userData = { ...child.userData, isHidden: !child.visible }
                 }
@@ -926,8 +940,7 @@ function ExportGLTF({ sceneRef, modelList, chosenModel, chosenModelRef, inWirefr
     }
     return (
         <button className="w-fit py-2 px-3 rounded-2xl flex justify-center items-center" onClick={() => {
-            chosenModelRef.current = undefined!
-            setChosenModel?.(undefined)
+
             exportFile()
         }}>
             <Label className="text-white">Export</Label>
@@ -935,7 +948,7 @@ function ExportGLTF({ sceneRef, modelList, chosenModel, chosenModelRef, inWirefr
     )
 }
 
-function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, chosenModel, chosenModelRef, inWireframeMode, setModelList, setCollapsableList, setChosenModel }: OptionProp) {
+function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, chosenModel, chosenModelRef, inWireframeMode, setModelList, setCollapsableList, setChosenModel, setInWireframeMode }: OptionProp) {
 
     function loopThroughModel(value: THREE.Object3D, parent: Model | null): Model {
         const model: Model = {
@@ -969,7 +982,7 @@ function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, cho
         };
         if (value instanceof THREE.Mesh) {
             modelMaterialArray.current.push({
-                modelName: value.name.toLowerCase(),
+                modelName: objectNaming(value.name, sceneRef),
                 modelMaterial: value.material
             })
         }
@@ -1014,6 +1027,7 @@ function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, cho
                     })
                     groupModel = loopThroughModel(model, null)
                     console.log(groupModel)
+                    console.log(modelMaterialArray.current)
                     setCollapsableList?.(collapsableList.concat(cL))
                     setModelList?.(modelList.concat(groupModel))
                     URL.revokeObjectURL(url);
@@ -1042,10 +1056,11 @@ function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, cho
                 <ExportGLTF
                     sceneRef={sceneRef}
                     modelList={modelList}
-                    chosenModel={chosenModel}
                     chosenModelRef={chosenModelRef}
+                    modelMaterialArrayRef={modelMaterialArray}
                     inWireframeMode={inWireframeMode}
                     setChosenModel={setChosenModel}
+                    setInWireframeMode={setInWireframeMode}
                 />
             </span>
         </div >
@@ -1647,6 +1662,7 @@ export default function Editor() {
                         setModelList={setModelList}
                         setCollapsableList={setCollapsableList}
                         setChosenModel={setChosenModel}
+                        setInWireframeMode={setInWireframeMode}
                     />
                 </Suspense>
                 <ModelList
