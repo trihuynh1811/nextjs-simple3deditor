@@ -157,7 +157,6 @@ interface ExportModelProp {
     modelList: Model[],
     chosenModelRef: RefObject<Model | undefined>,
     modelMaterialArrayRef: RefObject<ModelMaterial[]>,
-    inWireframeMode: boolean,
     setChosenModel?: (value: ChosenModel | undefined) => void
     setInWireframeMode: (value: boolean) => void,
 }
@@ -791,7 +790,7 @@ function disposeObject(object: Object3D) {
     });
 }
 
-function ExportGLTF({ sceneRef, modelList, chosenModelRef, modelMaterialArrayRef, inWireframeMode, setChosenModel, setInWireframeMode }: ExportModelProp) {
+function ExportGLTF({ sceneRef, modelList, chosenModelRef, modelMaterialArrayRef, setChosenModel, setInWireframeMode }: ExportModelProp) {
     if (!sceneRef.current) return
 
     function restoreToOriginal() {
@@ -897,10 +896,6 @@ function ExportGLTF({ sceneRef, modelList, chosenModelRef, modelMaterialArrayRef
     }
 
     const exportFile = () => {
-        if (inWireframeMode == true) {
-            alert('Turn off wireframe mode before exporting anything!')
-            return
-        }
         const clonedScene = sceneRef.current!.clone();
 
         console.log(clonedScene.clone())
@@ -940,7 +935,7 @@ function ExportGLTF({ sceneRef, modelList, chosenModelRef, modelMaterialArrayRef
     }
     return (
         <button className="w-fit py-2 px-3 rounded-2xl flex justify-center items-center" onClick={() => {
-
+            restoreToOriginal()
             exportFile()
         }}>
             <Label className="text-white">Export</Label>
@@ -1058,7 +1053,6 @@ function Options({ modelList, collapsableList, sceneRef, modelMaterialArray, cho
                     modelList={modelList}
                     chosenModelRef={chosenModelRef}
                     modelMaterialArrayRef={modelMaterialArray}
-                    inWireframeMode={inWireframeMode}
                     setChosenModel={setChosenModel}
                     setInWireframeMode={setInWireframeMode}
                 />
